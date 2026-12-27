@@ -4,6 +4,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import pg from 'pg';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { inningsOver, nextOver, guessIntent } from './rules.js';
 
 try { process.loadEnvFile(); } catch {} // .env locally; Render sets env itself
 const { DATABASE_URL, JWT_SECRET, ADMIN_EMAIL, ADMIN_PASSWORD } = process.env;
@@ -15,6 +16,8 @@ db.on('error', (e) => console.error('db', e.message));
 const app = express();
 app.use(express.json());
 app.use(express.static('public'));
+let lastSeen = Date.now();
+app.use('/api', (req, res, next) => { if (req.path !== '/health') lastSeen = Date.now(); next(); });
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
@@ -146,11 +149,6 @@ if (last) {
 }
 await loadState();
 
-const inningsOver = (s) => s.legalBalls >= 120 || s.wickets >= 10;
-// the first over that has not started yet: the only one open for predictions
-const nextOver = (s) => inningsOver(s)
-  ? { innings: s.innings + 1, over: 1 }
-  : { innings: s.innings, over: s.over + 1 };
 
 const BUCKETS = ['0-5', '6-10', '11+'];
 
@@ -219,7 +217,7 @@ async function bowl() {
   }
   // free database space is small, so drop very old balls
   if (event.seq % 1000 === 0) {
-    await db.query('DELETE FROM balls WHERE seq <= $1', [event.seq - 50000]);
+    await db.query('DELETE FROM balls WHERE seq <= $1', [event.seq - 5000]);
   }
 
   broadcast(event);
@@ -238,7 +236,10 @@ const inTurn = (job) => {
   return p;
 };
 const nextBall = () => inTurn(bowl);
-setInterval(() => nextBall().catch(() => {}), 2500);
+setInterval(() => {
+  if (wss.clients.size) lastSeen = Date.now();
+  if (Date.now() - lastSeen < 10 * 60000) nextBall().catch(() => {});
+}, 2500);
 
 // ---------- websocket: missed balls first, then live ----------
 wss.on('connection', async (ws, req) => {
@@ -246,7 +247,7 @@ wss.on('connection', async (ws, req) => {
   if (params.get('matchId') !== 'demo') return ws.close();
   ws.queue = [];
   try {
-    let sent = Number(params.get('since')) || 0;
+    let sent = params.has('since') ? Number(params.get('since')) || 0 : state.seq;
     for (const b of await ballsAfter(sent)) { ws.send(JSON.stringify(b)); sent = b.seq; }
     for (const b of ws.queue) if (b.seq > sent) ws.send(JSON.stringify(b));
     ws.queue = null;
@@ -382,12 +383,6 @@ app.post('/api/matches/:id/chat', demoOnly, auth(), async (req, res) => {
 // ---------- ask the match ----------
 // The LLM only picks WHICH question was asked. Every number comes from code and the database.
 const INTENTS = ['score', 'top_scorer', 'top_bowler', 'fours', 'sixes', 'unknown'];
-const guessIntent = (q) =>
-  /top ?scor|most runs|highest scor/i.test(q) ? 'top_scorer'
-    : /most wickets|best bowler|top bowler/i.test(q) ? 'top_bowler'
-      : /how many (fours|4s)/i.test(q) ? 'fours'
-        : /how many (sixes|6s)/i.test(q) ? 'sixes'
-          : /score|run ?rate|how many (runs|wickets|overs)/i.test(q) ? 'score' : 'unknown';
 
 async function answer(intent) {
   const { innings } = state;
