@@ -130,6 +130,7 @@ function broadcast(message) {
 // continue from the last saved ball after a restart
 let state = { seq: 0, innings: 1, runs: 0, wickets: 0, legalBalls: 0, over: 0, overRuns: 0,
   crease: [0, 1] }; // [striker, non-striker] batting positions
+async function loadState() {
 const last = (await db.query('SELECT data FROM balls ORDER BY seq DESC LIMIT 1')).rows[0]?.data;
 if (last) {
   const [o, b] = last.score.overs.split('.').map(Number);
@@ -142,6 +143,8 @@ if (last) {
     [last.innings, last.over]);
   state.overRuns = Number(rows[0].runs);
 }
+}
+await loadState();
 
 const inningsOver = (s) => s.legalBalls >= 120 || s.wickets >= 10;
 // the first over that has not started yet: the only one open for predictions
@@ -204,7 +207,11 @@ async function bowl() {
   event.commentary = simpleLine(event); // instant line; the AI line replaces it
 
   // save first, then send
-  await db.query('INSERT INTO balls (seq, data) VALUES ($1,$2)', [event.seq, event]);
+  await db.query('INSERT INTO balls (seq, data) VALUES ($1,$2)', [event.seq, event])
+    .catch(async (e) => {
+      if (e.code === '23505') await loadState(); // another instance saved this seq (during deploy)
+      throw e;
+    });
   state = next;
   if ((legal && n % 6 === 0) || inningsOver(next)) {
     await scoreOver(next.innings, over, next.overRuns)
