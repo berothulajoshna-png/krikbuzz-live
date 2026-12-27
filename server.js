@@ -14,6 +14,7 @@ db.on('error', (e) => console.error('db', e.message));
 
 const app = express();
 app.use(express.json());
+app.use(express.static('public'));
 const server = createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws' });
 
@@ -168,7 +169,7 @@ const demoOnly = (req, res, next) =>
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 app.get('/api/matches', (req, res) =>
-  res.json({ matches: [{ id: 'demo', status: 'live' }] }));
+  res.json({ matches: [{ id: 'demo', status: 'live', lastSeq: state.seq }] }));
 app.get('/api/matches/:id/balls', demoOnly, async (req, res) =>
   res.json({ balls: await ballsAfter(Number(req.query.since) || 0) }));
 app.post('/api/matches/:id/simulate', demoOnly, auth('admin'), async (req, res) =>
