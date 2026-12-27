@@ -29,6 +29,18 @@
   #feed li div { color:#94a3b8; font-size:.9rem; }
   .ball { flex:0 0 38px; height:38px; display:grid; place-items:center; border-radius:50%; background:#334155; font-weight:800; font-size:.85rem; }
   .four { background:#2563eb; } .six { background:#16a34a; } .wicket { background:#dc2626; }
+  #teams { text-align:center; font-weight:800; margin:0 0 10px; }
+  #ground { position:relative; height:220px; border-radius:50%; border:4px solid #fff;
+    background:radial-gradient(circle,#22c55e,#166534); overflow:hidden; }
+  #pitch { position:absolute; left:50%; top:30px; width:54px; height:160px; margin-left:-27px; background:#d6b37a; border-radius:6px; }
+  #bat,#bowl,#cball,#shout { position:absolute; left:50%; transform:translateX(-50%); }
+  #bat { bottom:24px; font-size:2rem; } #bowl { top:18px; font-size:2rem; }
+  #cball { top:52px; width:14px; height:14px; border-radius:50%; background:#dc2626; border:2px solid #fff; }
+  #shout { top:90px; font-size:2rem; font-weight:900; text-shadow:0 2px 8px #000; white-space:nowrap; }
+  .go #cball { animation:bowled .7s ease-in; }
+  @keyframes bowled { from { top:52px; } to { top:170px; } }
+  @media (prefers-reduced-motion: reduce) { .go #cball { animation:none; } }
+  #players { display:flex; justify-content:space-between; gap:8px; margin-top:10px; }
 </style>
 </head>
 <body>
@@ -39,6 +51,14 @@
     <div id="innings">Demo match</div>
     <div id="score">–/–</div>
     <div id="meta">Waiting for the first ball</div>
+  </section>
+  <section class="card" aria-label="Ground">
+    <p id="teams">Hyderabad Hawks vs Mumbai Mariners</p>
+    <div id="ground">
+      <div id="pitch"></div><div id="bowl" aria-hidden="true">🤾</div><div id="cball"></div>
+      <div id="bat" aria-hidden="true">🏏</div><div id="shout"></div>
+    </div>
+    <div id="players"><span id="batter">Batter: –</span><span id="bowler">Bowler: –</span></div>
   </section>
   <section class="card" id="authBox">
     <h2>Log in to predict</h2>
@@ -62,7 +82,7 @@
   <section class="card">
     <h2>Ask the match</h2>
     <label>Your question <input id="question" maxlength="200" placeholder="Who is the top scorer?"></label>
-    <button id="ask">Ask</button>
+    <button id="ask">Ask</button> <button id="mic" hidden>🎤 Speak</button>
     <p id="answer" role="status"></p>
   </section>
   <section class="card">
@@ -94,6 +114,7 @@ function show(b) {
   if (b.seq <= lastSeq) return; // never show a ball twice
   lastSeq = b.seq;
   setNext(b.next);
+  drawGround(b);
   $('innings').textContent = 'Demo match · Innings ' + b.innings;
   $('score').textContent = b.score.runs + '/' + b.score.wickets;
   $('meta').textContent = 'Overs ' + b.score.overs + ' · Run rate ' + b.score.runRate;
@@ -245,6 +266,38 @@ async function start() {
   }
 }
 addEventListener('offline', () => ws && ws.close());
+const TEAM_NAMES = ['Hyderabad Hawks', 'Mumbai Mariners'];
+function drawGround(b) {
+  const t = (b.innings - 1) % 2;
+  $('teams').textContent = TEAM_NAMES[t] + ' 🏏 batting vs ' + TEAM_NAMES[1 - t];
+  if (b.batter) {
+    $('batter').textContent = '🏏 ' + b.batter;
+    $('bowler').textContent = '🔴 ' + b.bowler;
+  }
+  $('shout').textContent = { W: 'OUT!', 4: 'FOUR!', 6: 'SIX!', WD: 'WIDE', NB: 'NO BALL' }[b.result] || '';
+  $('ground').classList.remove('go');
+  void $('ground').offsetWidth; // restart the animation
+  $('ground').classList.add('go');
+}
+
+// bonus: voice "Ask the match"
+const Speech = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Speech) {
+  $('mic').hidden = false;
+  $('mic').onclick = () => {
+    if (!token) return $('answer').textContent = 'Log in to ask.';
+    const rec = new Speech();
+    rec.lang = 'en-IN';
+    rec.onresult = async (e) => {
+      $('question').value = e.results[0][0].transcript;
+      await $('ask').onclick();
+      speechSynthesis.speak(new SpeechSynthesisUtterance($('answer').textContent));
+    };
+    rec.onerror = () => $('answer').textContent = 'Could not hear you. Allow the microphone and try again.';
+    $('answer').textContent = 'Listening…';
+    rec.start();
+  };
+}
 setToken(token);
 loadBoard();
 start();

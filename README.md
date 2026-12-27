@@ -15,7 +15,8 @@ Real-time cricket match centre with AI. Live: https://krikbuzz-live-wzzi.onrende
 
 ## Feature status
 - Done: auth with fan/admin roles, sequenced live feed, reconnect replay, predictions, leaderboard, chat with rate limit and moderation, AI commentary, Ask the match
-- Not done: Redis scaling (G1), innings summary (G2), bonus features
+- Not done: Redis scaling (G1), innings summary (G2)
+- Bonus: voice "Ask the match" (Chrome or Edge, microphone needed)
 
 ## Known limits
 - Free AI quota: AI commentary is generated once per over while someone watches; a template line shows first
