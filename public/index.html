@@ -15,6 +15,7 @@
   input,button { font:inherit; padding:10px; border-radius:8px; border:1px solid #475569; margin:4px 0; }
   input { width:100%; box-sizing:border-box; }
   button { background:#2563eb; color:#fff; cursor:pointer; }
+  #chatList { list-style:none; padding:0; max-height:240px; overflow-y:auto; overflow-wrap:anywhere; }
   .four,.six { background:#15803d; } .wicket { background:#b91c1c; }
 </style>
 </head>
@@ -47,6 +48,20 @@
     <button id="logout">Log out</button>
   </section>
   <section class="card">
+    <h2>Ask the match</h2>
+    <label>Your question <input id="question" maxlength="200" placeholder="Who is the top scorer?"></label>
+    <button id="ask">Ask</button>
+    <p id="answer" role="status"></p>
+  </section>
+  <section class="card">
+    <h2>Fan chat</h2>
+    <ul id="chatList" aria-label="Fan chat messages"></ul>
+    <p id="chatEmpty">No messages yet. Say hello!</p>
+    <label>Message <input id="chatText" maxlength="300"></label>
+    <button id="send">Send</button>
+    <p id="chatMsg" role="alert"></p>
+  </section>
+  <section class="card">
     <h2>Leaderboard</h2>
     <ol id="board"></ol>
     <p id="boardMsg">Loading…</p>
@@ -76,4 +91,151 @@ function show(b) {
   tag.className = 'ball ' + ({ W: 'wicket', 4: 'four', 6: 'six' }[b.result] || '');
   tag.textContent = b.result;
   const text = document.createElement('span');
-  text.textContent = 'Over ' + b.over + ' · ' +
+  text.textContent = 'Over ' + b.over + ' · ' + describe(b);
+  if (b.commentary) {
+    const line = document.createElement('div');
+    line.id = 'c' + b.seq;
+    line.textContent = b.commentary;
+    text.append(line);
+  }
+  li.append(tag, text);
+  $('feed').prepend(li);
+  while ($('feed').children.length > 30) $('feed').lastChild.remove();
+}
+
+let next, token = localStorage.getItem('token');
+
+function setNext(n) {
+  if (!n) return;
+  const changed = !next || next.over !== n.over || next.innings !== n.innings;
+  next = n;
+  $('nextOver').textContent = 'Innings ' + n.innings + ', over ' + n.over + '. Locks when the over starts.';
+  if (changed) { $('predictMsg').textContent = ''; loadBoard(); }
+}
+
+async function loadBoard() {
+  try {
+    const res = await fetch('/api/matches/demo/leaderboard');
+    if (!res.ok) throw new Error();
+    const { leaderboard } = await res.json();
+    $('board').replaceChildren(...leaderboard.map((r) => {
+      const li = document.createElement('li');
+      li.textContent = r.name + ': ' + r.points + ' points';
+      return li;
+    }));
+    $('boardMsg').textContent = leaderboard.length ? '' : 'No predictions yet. Be the first!';
+  } catch {
+    $('boardMsg').textContent = 'Could not load the leaderboard.';
+  }
+}
+
+function setToken(t) {
+  token = t;
+  if (t) localStorage.setItem('token', t); else localStorage.removeItem('token');
+  $('authBox').hidden = !!t;
+  $('predictBox').hidden = !t;
+}
+
+async function post(url, body) {
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, data: await res.json() };
+  } catch {
+    return { status: 0, data: { error: 'Network problem. Try again.' } };
+  }
+}
+
+async function enter(path) {
+  const { data } = await post('/api/auth/' + path,
+    { email: $('email').value, password: $('password').value, name: $('name').value });
+  $('authMsg').textContent = data.error || '';
+  if (data.token) setToken(data.token);
+}
+$('login').onclick = () => enter('login');
+$('signup').onclick = () => enter('signup');
+$('logout').onclick = () => setToken(null);
+
+$('buckets').onclick = async (e) => {
+  const bucket = e.target.dataset.b;
+  if (!bucket || !next) return;
+  const { status, data } = await post('/api/matches/demo/predictions', { ...next, bucket });
+  if (status === 401) return setToken(null);
+  $('predictMsg').textContent = data.error || 'Saved: ' + bucket + ' for over ' + data.prediction.over;
+  loadBoard();
+};
+
+const seen = new Set();
+function addChat(m) {
+  if (seen.has(m.id)) return;
+  seen.add(m.id);
+  const li = document.createElement('li');
+  li.textContent = m.name + ': ' + m.text;
+  $('chatList').append(li);
+  $('chatList').scrollTop = $('chatList').scrollHeight;
+  $('chatEmpty').textContent = '';
+}
+
+async function loadChat() {
+  try {
+    const res = await fetch('/api/matches/demo/chat');
+    (await res.json()).messages.forEach(addChat);
+  } catch {
+    $('chatEmpty').textContent = 'Could not load the chat.';
+  }
+}
+
+$('send').onclick = async () => {
+  if (!token) return $('chatMsg').textContent = 'Log in to chat.';
+  const { data } = await post('/api/matches/demo/chat', { text: $('chatText').value });
+  $('chatMsg').textContent = data.error || '';
+  if (data.message) { $('chatText').value = ''; addChat(data.message); }
+};
+
+$('ask').onclick = async () => {
+  if (!token) return $('answer').textContent = 'Log in to ask.';
+  $('answer').textContent = 'Thinking…';
+  const { data } = await post('/api/matches/demo/ask', { question: $('question').value });
+  $('answer').textContent = data.answer || data.error;
+};
+
+function connect() {
+  clearTimeout(timer);
+  const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(scheme + location.host + '/ws?matchId=demo&since=' + lastSeq);
+  ws.onopen = () => { $('status').textContent = '🟢 Live'; loadChat(); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'ball') show(m);
+    if (m.type === 'chat') addChat(m.message);
+    if (m.type === 'commentary' && $('c' + m.seq)) $('c' + m.seq).textContent = m.text;
+  };
+  ws.onclose = () => {
+    $('status').textContent = '🔴 Connection lost. Reconnecting…';
+    timer = setTimeout(connect, 2000); // asks for balls after lastSeq
+  };
+}
+
+async function start() {
+  try {
+    const res = await fetch('/api/matches');
+    if (!res.ok) throw new Error();
+    const { matches } = await res.json();
+    lastSeq = Math.max(0, matches[0].lastSeq - 30); // only recent balls on first load
+    setNext(matches[0].next);
+    connect();
+  } catch {
+    $('status').textContent = 'Could not load the match. Retrying…';
+    setTimeout(start, 3000);
+  }
+}
+addEventListener('offline', () => ws && ws.close());
+setToken(token);
+loadBoard();
+start();
+</script>
+</body>
+</html>
